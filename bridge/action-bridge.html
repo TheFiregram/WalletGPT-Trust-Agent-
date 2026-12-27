@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Trust Agent bridge</title>
+<p>Bridge for peer agent sites. Loads manifest and network, exposes read-only check_address.</p>
+<script type="module">
+import actions from '../site-actions.js';
+window.addEventListener('message',async e=>{
+ const {id,action,args}=e.data||{}; const a=actions.find(x=>x.name===action);
+ if(!a) return e.source.postMessage({id,error:'unknown action'},e.origin);
+ try{ e.source.postMessage({id,result:await a.handler(args||{})},e.origin); }
+ catch(err){ e.source.postMessage({id,error:String(err.message||err)},e.origin); }
+});
+</script>

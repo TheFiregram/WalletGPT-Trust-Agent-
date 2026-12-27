@@ -1,0 +1,7 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "network": "walletgpt_trust",
+  "front_man": "trust_front",
+  "available": false,
+  "reason": "Static bundle; public MCP facade requires an application host."
+}

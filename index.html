@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WalletGPT Trust Agent</title>
+<meta name="description" content="Solana trust agents other agents can discover and call. Scout, Risk, Verdict with evidence.">
+<link rel="alternate" type="application/json" href="./agent-manifest.json" title="Agent manifest">
+<link rel="stylesheet" href="./styles.css"></head><body>
+<div class="disc" aria-hidden="true"></div>
+<main>
+<p class="mono cyan">OPEN AGENTIC WEB · SOLANA TRUST</p>
+<h1>Check before<br>you trust.</h1>
+<p class="sub">Paste wallet or token. Three agents. Evidence, not hype.</p>
+<form id="f"><label class="mono" for="addr">ADDRESS</label>
+<input id="addr" placeholder="Paste Solana address" autocomplete="off" spellcheck="false">
+<button id="go" type="submit">Run agents →</button></form>
+<div class="chips">
+<button data-ex="jnBQ9iMRbJDWWTTXQYGy6tsDMb3pqkrvtnC8xMjSRAY">Example token</button>
+<button data-ex="EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm">Example WIF</button>
+<button data-ex="9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM">Example wallet</button>
+</div>
+<p id="status" class="mono" role="status"></p>
+<section id="out" hidden>
+<div class="card verdict"><p class="mono">VERDICT</p><h2 id="label">—</h2><p id="vnote" class="sub"></p></div>
+<div class="grid">
+<div class="card"><p class="mono cyan">01 SCOUT</p><div id="scout"></div></div>
+<div class="card"><p class="mono cyan">02 RISK</p><div id="risk"></div></div>
+</div>
+<div class="card"><p class="mono cyan">03 CONFLICTS + UNKNOWNS</p><div id="conf"></div></div>
+<details class="card"><summary class="mono">AGENT JSON RESULT</summary><pre id="raw"></pre></details>
+</section>
+<details class="card"><summary class="mono">⚙ AI MODEL SETTINGS (OPTIONAL BYOK)</summary>
+<p class="sub">No key needed. Evidence agents are deterministic. Optional key stays in your browser, narration only.</p>
+<input id="byok" type="password" placeholder="Optional API key, browser only">
+<button id="savekey" type="button">Save in browser</button></details>
+<footer class="mono">
+<a href="./agent-manifest.json">agent-manifest.json</a> ·
+<a href="./walletgpt_trust.network.json">network.json</a> ·
+<a href="./runtime/runtime.js">runtime</a> ·
+<a href="https://github.com/cognizant-ai-labs/agentic-web">spec</a>
+<p>Public data: DexScreener, RugCheck. Not financial advice.</p></footer>
+</main>
+<script type="module" src="./site.js"></script>
+</body></html>

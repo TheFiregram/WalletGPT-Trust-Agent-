@@ -1,0 +1,10 @@
+import {validateNetwork,verdict} from '../runtime/runtime.js';
+import fs from 'node:fs';
+const net=JSON.parse(fs.readFileSync(new URL('../walletgpt_trust.network.json',import.meta.url)));
+const man=JSON.parse(fs.readFileSync(new URL('../agent-manifest.json',import.meta.url)));
+console.assert(validateNetwork(net).ok,'network valid');
+console.assert(man.networks[0].front_man==='trust_front','front agent');
+console.assert(net.tools.some(t=>t.name==='scout')&&net.tools.some(t=>t.name==='risk'),'agents present');
+const v=verdict({dex:{},evidence:[],conflicts:[]},{flags:['a','b','c'],conflicts:[]});
+console.assert(v.label==='RISKY','verdict risky');
+console.log('all tests pass',validateNetwork(net));

@@ -1,0 +1,106 @@
+{
+  "metadata": {
+    "description": "Solana wallet and token trust check. Scout gathers market evidence, Risk checks authorities and concentration, Verdict explains with evidence and conflicts. Never one fake safe score.",
+    "sample_queries": [
+      "Check token jnBQ9iMRbJDWWTTXQYGy6tsDMb3pqkrvtnC8xMjSRAY",
+      "Is this wallet active? 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+    ]
+  },
+  "llm_config": {
+    "model_name": "none-deterministic",
+    "note": "Runs with no LLM key. Optional BYOK narration only, evidence stays deterministic."
+  },
+  "max_steps": 6,
+  "tools": [
+    {
+      "name": "trust_front",
+      "function": {
+        "description": "Front agent. Takes a Solana wallet or token address, delegates to scout, risk, verdict.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "Solana address or plain request containing one"
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "Extract one Solana address. Delegate scout then risk then verdict. Facts only from tool results. Show evidence lines and source conflicts. Never invent a safe score. Missing data is unknown.",
+      "tools": [
+        "scout",
+        "risk",
+        "verdict",
+        "website_check_address"
+      ]
+    },
+    {
+      "name": "scout",
+      "function": {
+        "description": "Pulls market, liquidity, volume, age signals from DexScreener public API.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "address"
+          ]
+        }
+      },
+      "instructions": "Report only returned market facts with source name and timestamp.",
+      "tools": [
+        "website_check_address"
+      ]
+    },
+    {
+      "name": "risk",
+      "function": {
+        "description": "Checks mint/freeze authority, holder concentration, LP and creator signals from RugCheck public API.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "address"
+          ]
+        }
+      },
+      "instructions": "Flag authorities, concentration, LP. Unknown stays unknown.",
+      "tools": [
+        "website_check_address"
+      ]
+    },
+    {
+      "name": "verdict",
+      "function": {
+        "description": "Synthesizes scout and risk evidence into CLEANER, MIXED, RISKY or UNKNOWN with evidence lines.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "address": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "address"
+          ]
+        }
+      },
+      "instructions": "No single safe score. List evidence for, evidence against, conflicts, unknowns.",
+      "tools": []
+    },
+    {
+      "name": "website_check_address",
+      "toolbox": "website_check_address"
+    }
+  ]
+}

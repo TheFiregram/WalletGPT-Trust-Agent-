@@ -1,0 +1,9 @@
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+  Content-Type: application/json
+/walletgpt_trust.network.json
+  Access-Control-Allow-Origin: *
+  Content-Type: application/json
+/.well-known/agent-manifest.json
+  Access-Control-Allow-Origin: *
+  Content-Type: application/json

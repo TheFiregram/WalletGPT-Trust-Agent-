@@ -1,0 +1,79 @@
+{
+  "brand": "WalletGPT Trust Agent",
+  "networks": [
+    {
+      "name": "walletgpt_trust",
+      "front_man": "trust_front",
+      "hocon": "./walletgpt_trust.network.json",
+      "description": "Solana wallet and token trust check. Scout gathers market evidence, Risk checks authorities and concentration, Verdict explains with evidence and conflicts. Never one fake safe score.",
+      "tags": [
+        "solana",
+        "trust",
+        "wallet",
+        "token",
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "Check token jnBQ9iMRbJDWWTTXQYGy6tsDMb3pqkrvtnC8xMjSRAY",
+        "Is this wallet active? 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": null,
+    "mock": false,
+    "byok_router": null,
+    "note": "No key required. Deterministic evidence agents. Optional visitor BYOK narration in UI, stored only in browser."
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Calls only public DexScreener and RugCheck read APIs from visitor browser."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "walletgpt_trust",
+    "front_man": "trust_front",
+    "available": false,
+    "reason": "Static bundle; public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#00DFF7"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "walletgpt_trust",
+        "front_man": "trust_front",
+        "aliases": [
+          "walletgpt_trust",
+          "trust_front"
+        ],
+        "url": "walletgpt_trust"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "check_address"
+    ]
+  },
+  "runtime": "./runtime/runtime.js"
+}
