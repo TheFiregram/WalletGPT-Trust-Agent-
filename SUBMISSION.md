@@ -31,6 +31,6 @@ Sources disagree. Liquidity and holder data differ by provider, so the
 verdict shows conflicts instead of hiding them behind a score.
 
 ## Links to fill
-Live site: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/main/index.html
+Live site: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/a56bf7f218cd9d1f6d1461961a529d53651b4463/index.html
 GitHub repo: https://github.com/TheFiregram/WalletGPT-Trust-Agent-
 YouTube video under 2 minutes, own voice:

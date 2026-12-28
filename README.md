@@ -62,7 +62,7 @@ Deep link: `/?address=<solana-address>` runs a check on load.
 
 ## Deploy free
 
-Live now, zero cost, no account: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/main/index.html
+Live now, zero cost, no account: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/a56bf7f218cd9d1f6d1461961a529d53651b4463/index.html
 Served from this public repo by the Statically CDN, no interstitial.
 Manifest returns `Access-Control-Allow-Origin: *`, verified live 28 Dec 2026.
 GitHack also mirrors the repo but shows a confirmation page to first-time
