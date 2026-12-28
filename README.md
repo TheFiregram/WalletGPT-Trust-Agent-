@@ -72,7 +72,7 @@ Deep link: `/?address=<solana-address>` runs a check on load.
 
 ## Deploy free
 
-Live now, zero cost, no account: https://rawcdn.githack.com/TheFiregram/WalletGPT-Trust-Agent-/e32652051191d44d9735fb340ad2a810bebc3fb4/index.html
+Live now, zero cost, no account: https://rawcdn.githack.com/TheFiregram/WalletGPT-Trust-Agent-/da5f0d459f58418c741564d6bf1226379a785a2c/index.html
 Served from this public repo by the GitHack CDN. Verified 28 Dec 2026:
 200, `text/html`, manifest `application/json`, both with
 `Access-Control-Allow-Origin: *`. Caveat: the raw.githack.com dev host
