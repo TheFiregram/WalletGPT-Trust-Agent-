@@ -60,10 +60,12 @@ Deep link: `/?address=<solana-address>` runs a check on load.
 
 ## Deploy free
 
-Any static host: GitHub Pages, Vercel, Netlify, Cloudflare Pages.
-Publish this folder as-is. Confirm manifest and network return
-`Access-Control-Allow-Origin: *` so peer browsers can fetch them.
-GitHub Pages serves CORS `*` by default. `_headers` covers Netlify and Cloudflare.
+Live now, zero cost, no account: https://raw.githack.com/TheFiregram/WalletGPT-Trust-Agent-/main/index.html
+Served from this public repo by the GitHack CDN. Manifest and network
+return `Access-Control-Allow-Origin: *`, verified live 28 Dec 2026.
+Preferred final home is GitHub Pages: repo Settings, Pages, deploy from
+branch `main`, root. That gives thefiregram.github.io/WalletGPT-Trust-Agent-/
+with the same files. `_headers` covers Netlify and Cloudflare if moved.
 
 ## Spec conformance
 
@@ -90,7 +92,7 @@ up to 120 mints per check, the rest are labelled unpriced, not zero.
 ## Submission checklist
 
 - [x] Create public GitHub repo, push this folder: https://github.com/TheFiregram/WalletGPT-Trust-Agent-
-- [ ] Deploy static site, verify manifest CORS from another origin
+- [x] Deploy static site free, verify manifest CORS from another origin (GitHack live, Pages one click pending)
 - [ ] Register on Devpost, draft submission from `SUBMISSION.md`
 - [ ] Screenshots of home and a completed check
 - [ ] Under 2 minute YouTube video, own voice, browser footage, no AI narration
