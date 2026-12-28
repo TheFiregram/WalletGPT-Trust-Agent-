@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "description": "Solana wallet and token trust check. Scout gathers market evidence, Risk checks authorities and concentration, Verdict explains with evidence and conflicts. Never one fake safe score.",
+    "description": "Solana wallet and token trust check. Scout reads chain balance, holdings and activity from public Solana RPC plus market evidence from DexScreener, Risk checks authorities, concentration and footprint, Verdict explains with evidence and conflicts. Never one fake safe score.",
     "sample_queries": [
       "Check token jnBQ9iMRbJDWWTTXQYGy6tsDMb3pqkrvtnC8xMjSRAY",
       "Is this wallet active? 9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
@@ -40,7 +40,7 @@
     {
       "name": "scout",
       "function": {
-        "description": "Pulls market, liquidity, volume, age signals from DexScreener public API.",
+        "description": "Classifies the address on Solana RPC. Wallets: exact SOL balance, token holdings with priced coverage, recent activity. Tokens: supply, decimals, DexScreener market, liquidity, volume, age.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -53,7 +53,7 @@
           ]
         }
       },
-      "instructions": "Report only returned market facts with source name and timestamp.",
+      "instructions": "Report only returned chain and market facts with source name. Exact integer balance math. Unpriced holdings stay unknown, never zero.",
       "tools": [
         "website_check_address"
       ]
@@ -61,7 +61,7 @@
     {
       "name": "risk",
       "function": {
-        "description": "Checks mint/freeze authority, holder concentration, LP and creator signals from RugCheck public API.",
+        "description": "Tokens: mint and freeze authority from chain, holder concentration, LP and creator from RugCheck. Wallets: executable check, dormancy, failed txn share, holding concentration with pricing coverage.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -74,7 +74,7 @@
           ]
         }
       },
-      "instructions": "Flag authorities, concentration, LP. Unknown stays unknown.",
+      "instructions": "Flag authorities, concentration, dormancy. Cross-check chain against RugCheck and show conflicts. Unknown stays unknown.",
       "tools": [
         "website_check_address"
       ]
@@ -82,7 +82,7 @@
     {
       "name": "verdict",
       "function": {
-        "description": "Synthesizes scout and risk evidence into CLEANER, MIXED, RISKY or UNKNOWN with evidence lines.",
+        "description": "Synthesizes evidence. Tokens: CLEANER, MIXED, RISKY or UNKNOWN. Wallets: ACTIVE, DORMANT, EMPTY or FOOTPRINT. Always with evidence lines, conflicts and unknowns.",
         "parameters": {
           "type": "object",
           "properties": {

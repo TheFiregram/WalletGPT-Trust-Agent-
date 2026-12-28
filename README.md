@@ -3,9 +3,12 @@
 Open Agentic Web Challenge entry. Check before you trust.
 
 Paste a Solana wallet or token. Three agents run in your browser:
-Scout gathers market evidence, Risk checks authorities and concentration,
+Scout classifies the address on chain. Wallets get exact SOL balance
+(integer lamport math, raw lamports shown), token holdings with priced
+coverage, top holdings and recent activity. Tokens get supply, decimals
+and market evidence. Risk checks authorities, concentration and footprint.
 Verdict explains with evidence lines and source conflicts.
-Never one fake safe score. Missing data stays unknown.
+Never one fake safe score. Missing data stays unknown, never zero.
 
 Zero cost: static hosting, public keyless APIs, no server, no LLM key required.
 No private WalletGPT code or keys. New build for this challenge.
@@ -31,14 +34,14 @@ tests/              node tests, no dependencies
 Agents:
 
 1. `trust_front` front agent, extracts address, delegates.
-2. `scout` DexScreener public API: price, market cap, liquidity, volume, txns, pair age.
-3. `risk` RugCheck public API: mint and freeze authority, top 10 holders, LP locked, risk flags, creator.
-4. `verdict` CLEANER, MIXED, RISKY or UNKNOWN, with evidence for, flags against, conflicts, unknowns.
+2. `scout` public Solana RPC (keyless, fallback endpoints): kind, balance, holdings, activity. DexScreener: price, market cap, liquidity, volume, txns, pair age, holding prices.
+3. `risk` mint and freeze authority from chain, cross-checked with RugCheck: top 10 holders, LP locked, risk flags, creator. Wallets: executable, dormancy, failed share, concentration gated on pricing coverage.
+4. `verdict` tokens CLEANER, MIXED, RISKY or UNKNOWN. Wallets ACTIVE, DORMANT, EMPTY or FOOTPRINT. Evidence for, flags against, conflicts, unknowns.
 
 Other agent sites discover this network through `agent-manifest.json`,
 load `walletgpt_trust.network.json`, and call the read-only
 `check_address` action through the bridge. Peer policy is closed:
-only public DexScreener and RugCheck read APIs are contacted, from the visitor browser.
+only public Solana RPC, DexScreener and RugCheck read APIs are contacted, from the visitor browser.
 
 Optional BYOK: visitor may save a key in their own browser for narration.
 Evidence agents are deterministic and work with no key, so the host pays nothing.
@@ -80,12 +83,13 @@ https://github.com/cognizant-ai-labs/agentic-web/blob/main/docs/worldwide_agenti
 
 Honest limits: this runtime is a small purpose-built implementation of the
 observable profile, not the reference nsDeploy runtime. No public MCP facade
-on static hosting, stated in `agent-mcp.json`. Wallet addresses return UNKNOWN
-with market evidence absent, token checks are the strong path.
+on static hosting, stated in `agent-mcp.json`. Wallet identity and reputation
+stay unknown: the wallet verdict is footprint only. Holdings pricing covers
+up to 120 mints per check, the rest are labelled unpriced, not zero.
 
 ## Submission checklist
 
-- [ ] Create public GitHub repo `walletgpt-trust-agent`, push this folder
+- [x] Create public GitHub repo, push this folder: https://github.com/TheFiregram/WalletGPT-Trust-Agent-
 - [ ] Deploy static site, verify manifest CORS from another origin
 - [ ] Register on Devpost, draft submission from `SUBMISSION.md`
 - [ ] Screenshots of home and a completed check

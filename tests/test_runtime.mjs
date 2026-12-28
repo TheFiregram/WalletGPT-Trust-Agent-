@@ -1,10 +1,140 @@
-import {validateNetwork,verdict} from '../runtime/runtime.js';
+import { validateNetwork, verdict, scout, risk, extractAddress, isValidSolanaAddress,
+  lamportsToSol, formatRawAmount, summarizeHoldings } from '../runtime/runtime.js';
 import fs from 'node:fs';
-const net=JSON.parse(fs.readFileSync(new URL('../walletgpt_trust.network.json',import.meta.url)));
-const man=JSON.parse(fs.readFileSync(new URL('../agent-manifest.json',import.meta.url)));
-console.assert(validateNetwork(net).ok,'network valid');
-console.assert(man.networks[0].front_man==='trust_front','front agent');
-console.assert(net.tools.some(t=>t.name==='scout')&&net.tools.some(t=>t.name==='risk'),'agents present');
-const v=verdict({dex:{},evidence:[],conflicts:[]},{flags:['a','b','c'],conflicts:[]});
-console.assert(v.label==='RISKY','verdict risky');
-console.log('all tests pass',validateNetwork(net));
+import assert from 'node:assert/strict';
+
+let n = 0;
+const eq = (a, b, msg) => { assert.equal(a, b, msg); n++; };
+const ok = (a, msg) => { assert.ok(a, msg); n++; };
+
+const net = JSON.parse(fs.readFileSync(new URL('../walletgpt_trust.network.json', import.meta.url)));
+const man = JSON.parse(fs.readFileSync(new URL('../agent-manifest.json', import.meta.url)));
+ok(validateNetwork(net).ok, 'network valid');
+eq(man.networks[0].front_man, 'trust_front', 'front agent');
+ok(net.tools.some(t => t.name === 'scout') && net.tools.some(t => t.name === 'risk'), 'agents present');
+
+// address validation: real decode, exactly 32 bytes
+const WALLET = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+const WIF = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
+ok(isValidSolanaAddress(WALLET), 'wallet valid');
+ok(isValidSolanaAddress(WIF), 'wif valid');
+ok(isValidSolanaAddress('11111111111111111111111111111111'), 'system program valid');
+eq(isValidSolanaAddress('not-an-address'), false, 'junk invalid');
+eq(isValidSolanaAddress(WALLET.slice(0, 20)), false, 'truncated invalid');
+eq(isValidSolanaAddress(WALLET + 'x'), false, 'overlong invalid');
+eq(isValidSolanaAddress('0OIl' + WALLET.slice(4)), false, 'non base58 chars invalid');
+eq(extractAddress('check this wallet ' + WALLET + ' please'), WALLET, 'extract from sentence');
+assert.throws(() => extractAddress('hello there'), /Paste a Solana/); n++;
+assert.throws(() => extractAddress(''), /Paste a Solana/); n++;
+assert.throws(() => extractAddress(WALLET.slice(0, 30) + 'zz'), /not a valid Solana address/); n++;
+
+// exact numeric scaling, integer math
+eq(lamportsToSol(0), '0', 'zero sol');
+eq(lamportsToSol(1), '0.000000001', 'one lamport');
+eq(lamportsToSol(1000000000), '1', 'one sol');
+eq(lamportsToSol(2500000000), '2.5', 'two point five sol');
+eq(lamportsToSol('9000003444332308'), '9,000,003.444332308', 'huge balance exact, no float drift');
+eq(formatRawAmount('1234567', 6), '1.234567', 'six decimals');
+eq(formatRawAmount('1000000', 6), '1', 'trailing zeros trimmed');
+eq(formatRawAmount('5', 9), '0.000000005', 'smallest unit');
+eq(formatRawAmount('998877665544332211', 6), '998,877,665,544.332211', 'big supply exact');
+eq(formatRawAmount('42', 0), '42', 'zero decimals');
+
+// holdings: dedupe by token account, aggregate same mint, drop zero mints
+const sum = summarizeHoldings([
+  { pubkey: 'a1', mint: WIF, amount: '1500000', decimals: 6 },
+  { pubkey: 'a1', mint: WIF, amount: '1500000', decimals: 6 },
+  { pubkey: 'a2', mint: WIF, amount: '500000', decimals: 6 },
+  { pubkey: 'a3', mint: 'So11111111111111111111111111111111111111112', amount: '0', decimals: 9 }
+]);
+eq(sum.token_accounts, 3, 'dedupe token accounts');
+eq(sum.nonzero_mints, 1, 'zero mint excluded');
+eq(sum.holdings[0].amount_raw, '2000000', 'aggregate raw per mint');
+eq(sum.holdings[0].amount_ui, '2', 'aggregate ui amount');
+
+// verdict labels per kind
+eq(verdict({ kind: 'token', dex: {}, evidence: [], conflicts: [] },
+  { flags: ['a', 'b', 'c'], conflicts: [] }).label, 'RISKY', 'token risky');
+eq(verdict({ kind: 'token', dex: {}, evidence: [], conflicts: [] },
+  { flags: [], conflicts: [] }).label, 'CLEANER', 'token cleaner');
+const now = Date.parse('2026-12-28T00:00:00Z');
+const walletScout = ageDays => ({ kind: 'wallet', evidence: [], conflicts: [],
+  chain: { kind: 'wallet', lamports: '1000000000',
+    holdings: { nonzero_mints: 1, priced_mints: 1 },
+    activity: { sample: 5, failed: 0,
+      latest_at: new Date(now - ageDays * 864e5).toISOString() } } });
+eq(verdict(walletScout(1), { flags: [], conflicts: [] }, { now }).label, 'ACTIVE', 'wallet active');
+eq(verdict(walletScout(400), { flags: [], conflicts: [] }, { now }).label, 'DORMANT', 'wallet dormant');
+eq(verdict({ kind: 'empty', evidence: [], conflicts: [],
+  chain: { kind: 'empty', lamports: '0', holdings: { nonzero_mints: 0, priced_mints: 0 },
+    activity: { sample: 0, failed: 0, latest_at: null } } },
+  { flags: [], conflicts: [] }, { now }).label, 'EMPTY', 'empty account');
+eq(verdict({ kind: 'unknown', evidence: [], conflicts: ['Solana RPC unavailable'] },
+  { flags: [], conflicts: [] }).label, 'UNKNOWN', 'degraded unknown');
+eq(verdict({ kind: 'wallet', evidence: [], conflicts: [],
+  chain: { kind: 'wallet', lamports: '5000000000',
+    holdings: { nonzero_mints: 3, priced_mints: 1 }, activity: null } },
+  { flags: [], conflicts: [] }, { now }).label, 'FOOTPRINT', 'wallet read, activity unknown');
+
+// scout wallet happy path with mocked keyless sources
+const rpcResult = (method, params) => {
+  if (method === 'getAccountInfo') return { context: { slot: 123 },
+    value: { lamports: 2500000000, owner: '11111111111111111111111111111111',
+      executable: false, data: ['', 'base58'] } };
+  if (method === 'getTokenAccountsByOwner') {
+    const is2022 = params[1].programId.startsWith('Tokenz');
+    return { context: { slot: 123 }, value: is2022 ? [] : [
+      { pubkey: 'ta1', account: { data: { parsed: { info: { mint: WIF,
+        tokenAmount: { amount: '1500000', decimals: 6 } } } } } },
+      { pubkey: 'ta2', account: { data: { parsed: { info: { mint: 'So11111111111111111111111111111111111111112',
+        tokenAmount: { amount: '0', decimals: 9 } } } } } }
+    ] };
+  }
+  if (method === 'getSignaturesForAddress') return [
+    { signature: 's1', blockTime: now / 1000 - 3600, err: null },
+    { signature: 's2', blockTime: now / 1000 - 7200, err: { InstructionError: [0, 'Custom'] } }
+  ];
+  throw new Error('unexpected method ' + method);
+};
+const mockFetch = async (url, init = {}) => {
+  const json = body => ({ ok: true, status: 200, json: async () => body });
+  if (url.includes('dexscreener.com')) return json({ pairs: [
+    { chainId: 'solana', baseToken: { address: WIF, symbol: 'WIF' },
+      priceUsd: '2', liquidity: { usd: 1000000 } } ] });
+  const body = JSON.parse(init.body);
+  return json({ jsonrpc: '2.0', id: 1, result: rpcResult(body.method, body.params) });
+};
+const s = await scout(WALLET, { fetchImpl: mockFetch, now });
+eq(s.kind, 'wallet', 'scout classifies wallet');
+eq(s.chain.sol, '2.5', 'scout SOL balance exact');
+eq(s.chain.holdings.token_accounts, 2, 'scout token account count');
+eq(s.chain.holdings.nonzero_mints, 1, 'scout nonzero mints');
+eq(s.chain.holdings.known_value_usd, 3, 'holdings value 1.5 WIF at $2');
+eq(s.chain.holdings.top[0].amount_ui, '1.5', 'top holding amount scaled by decimals');
+eq(s.chain.activity.failed, 1, 'failed txn counted');
+ok(s.evidence.some(e => e[0] === 'SOL balance' && e[1] === '2.5 SOL'), 'evidence SOL row');
+const r = await risk(WALLET, s, { fetchImpl: mockFetch, now });
+eq(r.flags.length, 0, 'healthy wallet no flags');
+eq(verdict(s, r, { now }).label, 'ACTIVE', 'mock wallet verdict active');
+
+// scout degraded: every RPC endpoint down, DexScreener empty
+const downFetch = async url => {
+  if (url.includes('dexscreener.com'))
+    return { ok: true, status: 200, json: async () => ({ pairs: null }) };
+  return { ok: false, status: 503, json: async () => ({}) };
+};
+const sd = await scout(WALLET, { fetchImpl: downFetch });
+eq(sd.kind, 'unknown', 'rpc down kind unknown');
+eq(sd.chain.sol, null, 'rpc down balance unknown, not zero');
+ok(sd.conflicts.some(c => c.includes('RPC unavailable')), 'rpc down conflict labelled');
+eq(verdict(sd, { flags: [], conflicts: [] }).label, 'UNKNOWN', 'rpc down verdict unknown');
+
+// risk token: chain authorities still flag when RugCheck is down
+const tokenScout = { kind: 'token', dex: null, evidence: [], conflicts: [],
+  chain: { kind: 'token', mint: { mint_authority: WALLET, freeze_authority: null,
+    supply_raw: '1000', decimals: 6, supply_ui: '0.001' } } };
+const rt = await risk(WIF, tokenScout, { fetchImpl: downFetch });
+ok(rt.flags.includes('Mint authority still active'), 'chain mint authority flags without RugCheck');
+ok(rt.conflicts.some(c => c.includes('RugCheck unavailable')), 'rugcheck down labelled');
+
+console.log('all ' + n + ' tests pass', validateNetwork(net));

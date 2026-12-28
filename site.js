@@ -14,7 +14,7 @@ $('f').onsubmit=async e=>{e.preventDefault();$('go').disabled=true;$('out').hidd
   const conf=[...r.verdict.conflicts,...r.verdict.unknowns];
   $('conf').innerHTML=conf.length?conf.map(c=>'<div class="row"><b>'+esc(c)+'</b></div>').join(''):'<p class="sub">No source conflicts detected.</p>';
   $('raw').textContent=JSON.stringify(r,(k,v)=>k==='dex'?undefined:v,2);
-  $('out').hidden=false;$('status').textContent='done · '+r.elapsed_ms+'ms · '+r.checked_at;
+  $('out').hidden=false;$('status').textContent='done · '+r.kind+' · '+r.elapsed_ms+'ms · '+r.checked_at;
  }catch(err){$('status').textContent='error: '+err.message;}
  finally{$('go').disabled=false;}};
 const q=new URLSearchParams(location.search).get('address');

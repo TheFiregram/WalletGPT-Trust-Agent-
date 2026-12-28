@@ -5,7 +5,7 @@
       "name": "walletgpt_trust",
       "front_man": "trust_front",
       "hocon": "./walletgpt_trust.network.json",
-      "description": "Solana wallet and token trust check. Scout gathers market evidence, Risk checks authorities and concentration, Verdict explains with evidence and conflicts. Never one fake safe score.",
+      "description": "Solana wallet and token trust check. Scout reads chain balance, holdings and activity from public Solana RPC plus market evidence from DexScreener, Risk checks authorities, concentration and footprint, Verdict explains with evidence and conflicts. Never one fake safe score.",
       "tags": [
         "solana",
         "trust",
@@ -29,7 +29,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Calls only public DexScreener and RugCheck read APIs from visitor browser."
+    "note": "Calls only public Solana RPC, DexScreener and RugCheck read APIs from visitor browser. No keys."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",
