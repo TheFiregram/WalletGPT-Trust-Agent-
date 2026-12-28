@@ -27,7 +27,7 @@ Peer agent sites can discover the network and call the read-only check_address
 action through the bridge. Optional BYOK panel, key stays in visitor browser.
 
 ## Built with
-HTML, CSS, JavaScript modules, public Solana RPC with fallback endpoints, DexScreener and RugCheck public APIs. 110 node tests, no dependencies.
+HTML, CSS, JavaScript modules, public Solana RPC with fallback endpoints, DexScreener and RugCheck public APIs. 154 node tests, no dependencies.
 Static hosting or Vercel free tier, zero cost.
 
 ## Challenges

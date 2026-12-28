@@ -63,8 +63,52 @@ export function formatRawAmount(rawAmount, decimals) {
   return (neg ? '-' : '') + group(whole) + (frac ? '.' + frac : '');
 }
 export const lamportsToSol = lamports => formatRawAmount(lamports, 9);
-const fmt$ = n => n == null || isNaN(n) ? 'unknown'
-  : '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 6 : 2 });
+// Missing, blank or non-numeric money is unknown, never $0. A reported
+// numeric zero stays $0, callers pass null when a source did not report.
+export function usdValue(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return isFinite(n) ? n : null;
+}
+const positiveUsd = v => { const n = usdValue(v); return n != null && n > 0 ? n : null; };
+export const fmtUsd = n => { const v = usdValue(n); return v == null ? 'unknown'
+  : '$' + v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 1 ? 6 : 2 }); };
+const fmt$ = fmtUsd;
+export function kindLabel(kind) {
+  return { wallet: 'wallet', empty: 'empty account', token: 'token',
+    'token-account': 'token account', program: 'program', account: 'account',
+    unknown: 'unknown' }[kind] || kind || 'unknown';
+}
+// Unavailable-data problems belong in conflicts/unknowns once, not again
+// as risk flags. Topic match catches reworded duplicates of one problem.
+const UNAVAILABLE_TOPICS = [
+  ['holdings', /holding/i], ['liquidity', /liquidity/i],
+  ['rugcheck', /rugcheck/i], ['pricing', /pricing|unpriced|no .*price/i],
+  ['activity', /activity/i], ['market', /market|dexscreener/i],
+  ['rpc', /solana rpc|rpc unavailable/i]
+];
+const unavailableTopic = text => {
+  const t = String(text || '');
+  if (!/unknown|unavailable|not reported|blocked|could not|unpriced|no .*price/i.test(t)) return null;
+  const hit = UNAVAILABLE_TOPICS.find(([, re]) => re.test(t));
+  return hit ? hit[0] : null;
+};
+export function dedupeConflicts(list) {
+  const seen = new Set(), topics = new Set(), out = [];
+  for (const item of dedupe(list)) {
+    const topic = unavailableTopic(item);
+    if (topic && topics.has(topic)) continue;
+    if (topic) topics.add(topic);
+    if (!seen.has(item)) { seen.add(item); out.push(item); }
+  }
+  return out;
+}
+export function dedupeAgainstConflicts(flags, conflicts) {
+  const conflictSet = new Set(conflicts || []);
+  const topics = new Set((conflicts || []).map(unavailableTopic).filter(Boolean));
+  return dedupe(flags).filter(f => !conflictSet.has(f) &&
+    !(unavailableTopic(f) && topics.has(unavailableTopic(f))));
+}
 export const short = a => {
   if (!a || typeof a !== 'string') return a;
   if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(a)) return a;
@@ -116,6 +160,11 @@ async function fetchJSON(url, opts = {}, init = {}) {
 // and holdings keep the honest INCOMPLETE label there.
 const proxySession = { available: null };
 export function resetProxySession() { proxySession.available = null; }
+// Direct hosts that 403 a method (token account reads on static hosting)
+// are not retried for that method again this session. That wasted wait
+// was most of a 14.5s wallet run. Proxy path is unchanged.
+const rpcSession = { blocked: new Set() };
+export function resetRpcSession() { rpcSession.blocked.clear(); resetProxySession(); }
 
 function proxyUrlFor(opts) {
   if (opts.useProxy === false) return null;
@@ -169,9 +218,20 @@ export async function rpcCall(method, params, opts = {}) {
     }
   }
   const endpoints = opts.rpcEndpoints || RPC_ENDPOINTS;
+  const session = opts.rpcSession || rpcSession;
+  if (!session.blocked) session.blocked = new Set();
+  // Direct public RPC gets a shorter leash than the proxy: known 403s
+  // answer fast, a hanging host should not eat the whole run.
+  const directOpts = { ...opts,
+    timeoutMs: opts.directTimeoutMs || Math.min(opts.timeoutMs || 4000, 4000) };
   for (const url of endpoints) {
+    let host = url;
+    try { host = new URL(url).host; } catch (e) { /* keep raw */ }
+    const blockKey = method + '@' + host;
+    if (session.blocked.has(blockKey)) { errors.push(host + ' skipped, earlier 403'); continue; }
     try {
-      const r = await postRpc(url, method, params, opts);
+      const r = await postRpc(url, method, params, directOpts);
+      if (r.status === 403) session.blocked.add(blockKey);
       if (!r.ok) throw new Error(r.host + ' HTTP ' + r.status);
       if (!r.data) throw new Error(r.host + ' returned non-JSON');
       if (r.data.error)
@@ -228,9 +288,9 @@ async function priceHoldings(holdings, opts) {
   }
   for (const h of holdings) {
     const p = best.get(h.mint);
-    if (p && p.priceUsd != null) {
+    if (p && positiveUsd(p.priceUsd) != null) {
       h.symbol = p.baseToken.symbol || null;
-      h.price_usd = Number(p.priceUsd);
+      h.price_usd = positiveUsd(p.priceUsd);
       h.value_usd = h.amount_number * h.price_usd;
     }
   }
@@ -281,8 +341,10 @@ export async function scout(address, opts = {}) {
     }
   } catch (e) { conflicts.push('Solana RPC unavailable. Balance and holdings unknown.'); }
 
-  // wallet footprint: token accounts both programs, recent activity sample
-  if (rpcOk && ['wallet', 'empty', 'account'].includes(chain.kind)) {
+  // Independent reads run in parallel: holdings, activity, market.
+  // Token account programs stay sequential so a 403 host is skipped on
+  // the second program instead of retried.
+  const loadHoldings = async () => {
     const accounts = [];
     let programsOk = 0;
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
@@ -308,50 +370,64 @@ export async function scout(address, opts = {}) {
     }
     const priced = summary.holdings.filter(h => h.value_usd != null);
     summary.priced_mints = priced.length;
-    summary.known_value_usd = priced.length ? priced.reduce((s, h) => s + h.value_usd, 0) : null;
+    summary.known_value_usd = priced.length ? priced.reduce((sum, h) => sum + h.value_usd, 0) : null;
     summary.top = summary.holdings.slice(0, 5);
     delete summary.holdings;
     chain.holdings = summary;
-  }
-  if (rpcOk && chain.kind !== 'token') {
+  };
+  const loadActivity = async () => {
     try {
       const { result } = await rpcCall('getSignaturesForAddress', [address, { limit: 20 }], opts);
       const sigs = result || [];
       chain.activity = {
         sample: sigs.length,
-        failed: sigs.filter(s => s.err).length,
+        failed: sigs.filter(x => x.err).length,
         latest_at: sigs[0]?.blockTime ? new Date(sigs[0].blockTime * 1000).toISOString() : null,
         oldest_sample_at: sigs.length && sigs[sigs.length - 1].blockTime
           ? new Date(sigs[sigs.length - 1].blockTime * 1000).toISOString() : null
       };
     } catch (e) { conflicts.push('Recent activity unavailable from public RPC.'); }
-  }
-
-  // market evidence for tokens, or when RPC could not classify
-  if (chain.kind === 'token' || chain.kind === 'unknown') {
+  };
+  const loadDex = async () => {
     try {
       const d = await fetchJSON('https://api.dexscreener.com/latest/dex/tokens/' + address, opts);
-      const pairs = (d.pairs || []).filter(p => p.chainId === 'solana')
-        .sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
-      dex = pairs[0] || null;
-      if (dex) {
+      const pairs = (d.pairs || []).filter(x => x.chainId === 'solana')
+        .sort((a, b) => (positiveUsd(b.liquidity?.usd) || 0) - (positiveUsd(a.liquidity?.usd) || 0));
+      const raw = pairs[0] || null;
+      if (raw) {
+        // Normalize once: not reported stays null in evidence, flags and
+        // JSON alike, so unknown liquidity can never render as $0.
+        dex = { ...raw,
+          priceUsd: positiveUsd(raw.priceUsd),
+          marketCap: positiveUsd(raw.marketCap) ?? positiveUsd(raw.fdv),
+          fdv: positiveUsd(raw.fdv),
+          liquidity: { ...(raw.liquidity || {}), usd: positiveUsd(raw.liquidity?.usd) },
+          volume: { ...(raw.volume || {}), h24: usdValue(raw.volume?.h24) } };
         ev.push(['token', dex.baseToken.symbol + ' / ' + dex.baseToken.name, 'DexScreener']);
         ev.push(['price', fmt$(dex.priceUsd), 'DexScreener']);
-        ev.push(['market cap', fmt$(dex.marketCap ?? dex.fdv), 'DexScreener']);
-        ev.push(['liquidity', fmt$(dex.liquidity?.usd), 'DexScreener']);
-        ev.push(['volume 24h', fmt$(dex.volume?.h24), 'DexScreener']);
-        ev.push(['txns 24h', String((dex.txns?.h24?.buys || 0) + (dex.txns?.h24?.sells || 0)), 'DexScreener']);
+        ev.push(['market cap', fmt$(dex.marketCap), 'DexScreener']);
+        ev.push(['liquidity', fmt$(dex.liquidity.usd), 'DexScreener']);
+        ev.push(['volume 24h', fmt$(dex.volume.h24), 'DexScreener']);
+        const buys = usdValue(dex.txns?.h24?.buys), sells = usdValue(dex.txns?.h24?.sells);
+        ev.push(['txns 24h', buys == null || sells == null ? 'unknown' : String(buys + sells), 'DexScreener']);
         if (dex.pairCreatedAt) ev.push(['pair age', Math.max(0, Math.round((Date.now() - dex.pairCreatedAt) / 864e5)) + 'd', 'DexScreener']);
+        if (dex.liquidity.usd == null)
+          conflicts.push('Liquidity not reported by DexScreener. Liquidity unknown, not zero.');
         if (pairs.length > 1) conflicts.push(pairs.length + ' Solana pools found, showing deepest liquidity pool only.');
       } else if (chain.kind === 'token') {
         ev.push(['market', 'no Solana pool found on DexScreener', 'DexScreener']);
       }
     } catch (e) { conflicts.push('DexScreener unavailable. Market data unknown.'); }
-  }
+  };
+  const jobs = [];
+  if (rpcOk && ['wallet', 'empty', 'account'].includes(chain.kind)) jobs.push(loadHoldings());
+  if (rpcOk && chain.kind !== 'token') jobs.push(loadActivity());
+  if (chain.kind === 'token' || chain.kind === 'unknown') jobs.push(loadDex());
+  await Promise.all(jobs);
 
-  // chain evidence rows
+  // chain evidence rows, kind first and always with a value
+  ev.unshift(['kind', kindLabel(chain.kind), rpcOk ? 'Solana RPC' : 'unknown']);
   if (rpcOk) {
-    ev.push(['kind', chain.kind, 'Solana RPC']);
     if (chain.kind === 'token' && chain.mint) {
       ev.push(['supply', compactAmount(chain.mint.supply_raw, chain.mint.decimals), 'Solana RPC']);
       ev.push(['decimals', String(chain.mint.decimals), 'Solana RPC']);
@@ -382,7 +458,9 @@ export async function scout(address, opts = {}) {
     }
     if (chain.slot != null) ev.push(['slot', group(String(chain.slot)), 'Solana RPC']);
   }
-  return { agent: 'scout', kind: chain.kind, evidence: ev, conflicts, dex, chain };
+  chain.kind_label = kindLabel(chain.kind);
+  return { agent: 'scout', kind: chain.kind, kind_label: chain.kind_label,
+    evidence: ev, conflicts: dedupeConflicts(conflicts), dex, chain };
 }
 
 export async function risk(address, scoutResult, opts = {}) {
@@ -401,8 +479,12 @@ export async function risk(address, scoutResult, opts = {}) {
       if (chain.mint.freeze_authority) flags.push('Freeze authority still active');
     }
     let rcMint = undefined, rcFreeze = undefined;
+    const [rcRes, fullRes] = await Promise.allSettled([
+      fetchJSON('https://api.rugcheck.xyz/v1/tokens/' + address + '/report/summary', opts),
+      fetchJSON('https://api.rugcheck.xyz/v1/tokens/' + address + '/report', opts)]);
     try {
-      const rc = await fetchJSON('https://api.rugcheck.xyz/v1/tokens/' + address + '/report/summary', opts);
+      if (rcRes.status === 'rejected') throw rcRes.reason;
+      const rc = rcRes.value;
       if (rc) {
         if (rc.score != null) ev.push(['rugcheck score', String(rc.score) + ' (lower is cleaner, source-defined)', 'RugCheck']);
         for (const r of (rc.risks || [])) {
@@ -413,7 +495,8 @@ export async function risk(address, scoutResult, opts = {}) {
       }
     } catch (e) { conflicts.push('RugCheck unavailable. Holder and LP data unknown.'); }
     try {
-      const full = await fetchJSON('https://api.rugcheck.xyz/v1/tokens/' + address + '/report', opts);
+      if (fullRes.status === 'rejected') throw fullRes.reason;
+      const full = fullRes.value;
       const t = full?.token || {};
       rcMint = t.mintAuthority ?? null;
       rcFreeze = t.freezeAuthority ?? null;
@@ -425,15 +508,20 @@ export async function risk(address, scoutResult, opts = {}) {
       }
       const holders = full?.topHolders || [];
       if (holders.length) {
-        const top10 = holders.slice(0, 10).reduce((sum, h) => sum + (h.pct || 0), 0);
-        ev.push(['top 10 holders', top10.toFixed(1) + '%', 'RugCheck']);
-        if (top10 > 40) flags.push('Top 10 holders hold ' + top10.toFixed(1) + '% of supply');
+        const pcts = holders.slice(0, 10).map(h => usdValue(h.pct));
+        if (pcts.every(x => x != null)) {
+          const top10 = pcts.reduce((sum, x) => sum + x, 0);
+          ev.push(['top 10 holders', top10.toFixed(1) + '%', 'RugCheck']);
+          if (top10 > 40) flags.push('Top 10 holders hold ' + top10.toFixed(1) + '% of supply');
+        } else ev.push(['top 10 holders', 'unknown', 'RugCheck']);
       }
       if (full?.creator) ev.push(['creator', short(full.creator), 'RugCheck']);
-      if (s.dex && full?.totalMarketLiquidity != null && s.dex.liquidity?.usd) {
-        const ratio = full.totalMarketLiquidity / s.dex.liquidity.usd;
+      const dexLiq = positiveUsd(s.dex?.liquidity?.usd);
+      const rcLiq = positiveUsd(full?.totalMarketLiquidity);
+      if (dexLiq != null && rcLiq != null) {
+        const ratio = rcLiq / dexLiq;
         if (ratio > 3 || ratio < 0.33)
-          conflicts.push('Liquidity differs by source: DexScreener ' + fmt$(s.dex.liquidity.usd) + ' vs RugCheck ' + fmt$(full.totalMarketLiquidity) + '.');
+          conflicts.push('Liquidity differs by source: DexScreener ' + fmt$(dexLiq) + ' vs RugCheck ' + fmt$(rcLiq) + '.');
       }
     } catch (e) {
       if (!conflicts.some(c => c.startsWith('RugCheck')))
@@ -442,9 +530,12 @@ export async function risk(address, scoutResult, opts = {}) {
     if (chain.mint && rcMint !== undefined &&
         (chain.mint.mint_authority || null) !== (rcMint || null))
       conflicts.push('Mint authority differs: Solana RPC vs RugCheck. Chain value shown.');
-    const liq = s.dex?.liquidity?.usd;
-    const mcap = s.dex?.marketCap ?? s.dex?.fdv;
-    if (liq != null && mcap) {
+    const liq = positiveUsd(s.dex?.liquidity?.usd);
+    const mcap = positiveUsd(s.dex?.marketCap) ?? positiveUsd(s.dex?.fdv);
+    if (s.dex && liq == null) {
+      if (!(s.conflicts || []).some(c => /liquidity/i.test(c)))
+        conflicts.push('Liquidity not reported by DexScreener. Liquidity unknown, not zero.');
+    } else if (liq != null && mcap) {
       const sharePct = liq / mcap * 100;
       ev.push(['liquidity share', sharePct.toFixed(1) + '% of market cap', 'DexScreener']);
       // Only call it thin when exit depth is small in absolute terms too.
@@ -463,9 +554,10 @@ export async function risk(address, scoutResult, opts = {}) {
     const h = chain.holdings;
     if (lamports < 1000000n && h && h.nonzero_mints > 0)
       flags.push('Under 0.001 SOL while holding tokens, may not cover fees');
-    if (chain.holdings_complete === false)
-      flags.push('Holdings unknown: public RPC blocked the token account read');
-    else if (lamports === 0n && h && h.nonzero_mints === 0)
+    if (chain.holdings_complete === false) {
+      if (!(s.conflicts || []).some(c => /holding/i.test(c)))
+        conflicts.push('Token holdings could not be loaded from public RPC. Holdings unknown, not zero.');
+    } else if (lamports === 0n && h && h.nonzero_mints === 0)
       flags.push('Empty account: no SOL, no token holdings found');
     const a = chain.activity;
     if (a) {
@@ -487,14 +579,16 @@ export async function risk(address, scoutResult, opts = {}) {
     if (h && h.complete && h.nonzero_mints > h.priced_mints)
       conflicts.push((h.nonzero_mints - h.priced_mints) + ' holding mint(s) have no DexScreener price. Value unknown, not zero.');
   }
-  return { agent: 'risk', evidence: ev, conflicts, flags };
+  const cleanConflicts = dedupeConflicts(conflicts);
+  return { agent: 'risk', evidence: ev, conflicts: cleanConflicts,
+    flags: dedupeAgainstConflicts(flags, [...(s.conflicts || []), ...cleanConflicts]) };
 }
 
 export function verdict(s, r, opts = {}) {
   const now = opts.now || Date.now();
   const kind = s.kind || s.chain?.kind || 'unknown';
-  const against = dedupe(r.flags || []);
-  const conflicts = dedupe([...(s.conflicts || []), ...(r.conflicts || [])]);
+  const conflicts = dedupeConflicts([...(s.conflicts || []), ...(r.conflicts || [])]);
+  const against = dedupeAgainstConflicts(r.flags || [], conflicts);
   const unknowns = [];
   let label = 'UNKNOWN';
   let note = 'Evidence verdict, not a safe score. Check conflicts and unknowns before any decision.';
@@ -532,10 +626,11 @@ export function verdict(s, r, opts = {}) {
   } else {
     unknowns.push('Address kind unknown: sources unavailable or unclassified.');
   }
-  return { agent: 'verdict', kind, label, note,
+  return { agent: 'verdict', kind, kind_label: kindLabel(kind), label, note,
     for: (s.evidence || []).filter(e =>
       ['liquidity', 'volume 24h', 'LP locked', 'SOL balance', 'holdings value', 'latest activity'].includes(e[0])),
-    against, conflicts, unknowns: dedupe(unknowns) };
+    against, conflicts,
+    unknowns: dedupeAgainstConflicts(unknowns, conflicts) };
 }
 
 export async function runTrustNetwork(request, onStep = () => {}, opts = {}) {
@@ -548,7 +643,8 @@ export async function runTrustNetwork(request, onStep = () => {}, opts = {}) {
   const r = await risk(address, s, opts);
   onStep('verdict', 'Building verdict...');
   const v = verdict(s, r, opts);
-  return { address, kind: s.kind, front_agent: 'trust_front', scout: s, risk: r, verdict: v,
+  return { address, kind: s.kind, kind_label: kindLabel(s.kind),
+    verdict_label: v.label, front_agent: 'trust_front', scout: s, risk: r, verdict: v,
     elapsed_ms: Date.now() - started, checked_at: new Date().toISOString() };
 }
 export async function loadNetwork(url = './walletgpt_trust.network.json', opts = {}) {

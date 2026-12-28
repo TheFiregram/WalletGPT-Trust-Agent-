@@ -13,12 +13,12 @@ $('f').onsubmit=async e=>{e.preventDefault();
  try{const r=await runTrustNetwork($('addr').value,(a,m)=>{$('status').textContent=m;});
   $('label').textContent=r.verdict.label;$('vnote').textContent=r.verdict.note;
   $('scout').innerHTML=rows(r.scout.evidence);
-  $('risk').innerHTML=rows(r.risk.evidence)+(r.risk.flags.length?'<p class="mono flags">FLAGS</p>'+r.risk.flags.map(f=>'<div class="row flag"><b>'+esc(f)+'</b></div>').join(''):'');
+  $('risk').innerHTML=rows(r.risk.evidence)+(r.verdict.against.length?'<p class="mono flags">FLAGS</p>'+r.verdict.against.map(f=>'<div class="row flag"><b>'+esc(f)+'</b></div>').join(''):'');
   const conf=[...new Set([...r.verdict.conflicts,...r.verdict.unknowns])];
   $('conf').innerHTML=conf.length?conf.map(c=>'<div class="row flag"><b>'+esc(c)+'</b></div>').join(''):'<p class="sub">No source conflicts detected.</p>';
   $('raw').textContent=JSON.stringify(r,(k,v)=>k==='dex'?undefined:v,2);
   $('out').hidden=false;
-  $('status').textContent='Done in '+(r.elapsed_ms/1000).toFixed(1)+'s · '+r.kind;
+  $('status').textContent='Done in '+(r.elapsed_ms/1000).toFixed(1)+'s · '+r.verdict.label;
  }catch(err){$('status').textContent=err.message;}
  finally{go.disabled=false;go.textContent=label;}};
 const q=new URLSearchParams(location.search).get('address');

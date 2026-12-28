@@ -1,5 +1,7 @@
 import { validateNetwork, verdict, scout, risk, extractAddress, isValidSolanaAddress,
-  lamportsToSol, formatRawAmount, summarizeHoldings, short, compactAmount, dedupe } from '../runtime/runtime.js';
+  lamportsToSol, formatRawAmount, summarizeHoldings, short, compactAmount, dedupe,
+  fmtUsd, usdValue, kindLabel, rpcCall, runTrustNetwork,
+  dedupeConflicts, dedupeAgainstConflicts } from '../runtime/runtime.js';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
@@ -174,7 +176,8 @@ ok(!sb.evidence.some(e => e[1].includes('0 total')), 'no fake zero token account
 eq(sb.conflicts.filter(c => c.includes('Holdings unknown')).length, 1, 'holdings conflict once, plain');
 ok(!sb.conflicts.join(' ').includes('HTTP'), 'no HTTP codes in user conflicts');
 const rb = await risk(WALLET, sb, { fetchImpl: blockedFetch, now });
-ok(rb.flags.some(f => f.startsWith('Holdings unknown')), 'risk flags holdings unknown');
+ok(!rb.flags.some(f => f.startsWith('Holdings unknown')),
+  'holdings unknown not duplicated as a flag, conflicts carry it once');
 ok(!rb.flags.some(f => f.startsWith('Empty account')), 'no empty flag when holdings unknown');
 eq(verdict(sb, rb, { now }).label, 'INCOMPLETE', 'blocked holdings verdict incomplete end to end');
 
@@ -189,5 +192,128 @@ ok(rm.evidence.some(e => e[0] === 'liquidity share' && e[1] === '3.0% of market 
 const thinScout = { ...majorScout, dex: { liquidity: { usd: 8000 }, marketCap: 2000000 } };
 const rthin = await risk(WIF, thinScout, { fetchImpl: downFetch });
 ok(rthin.flags.some(f => f.startsWith('Thin liquidity: $8,000, 0.4%')), 'small pool flagged with numbers');
+
+// consistency pass: status label, kind row, unknown money, dedupe, timing
+eq(fmtUsd(null), 'unknown', 'null money unknown');
+eq(fmtUsd(undefined), 'unknown', 'missing money unknown');
+eq(fmtUsd(''), 'unknown', 'blank money unknown, never $0');
+eq(fmtUsd('abc'), 'unknown', 'non numeric money unknown');
+eq(fmtUsd(0), '$0', 'reported zero stays $0');
+eq(usdValue(''), null, 'blank usd value null');
+eq(kindLabel('empty'), 'empty account', 'kind label empty');
+eq(kindLabel('wallet'), 'wallet', 'kind label wallet');
+eq(kindLabel(''), 'unknown', 'kind label fallback');
+ok(sb.evidence[0][0] === 'kind' && sb.evidence[0][1] === 'wallet',
+  'kind row first with a value');
+const siteJs = fs.readFileSync(new URL('../site.js', import.meta.url), 'utf8');
+ok(siteJs.includes("'s · '+r.verdict.label"), 'status line uses verdict label');
+ok(!siteJs.includes('r.kind'), 'status line never uses kind as verdict');
+ok(siteJs.includes('r.verdict.against'), 'flags section renders deduped against list');
+
+// full run: headline, status source and JSON label all INCOMPLETE
+const fullRun = await runTrustNetwork(WALLET,
+  () => {}, { fetchImpl: blockedFetch, now, rpcSession: { blocked: new Set() } });
+eq(fullRun.verdict.label, 'INCOMPLETE', 'full run headline incomplete');
+eq(fullRun.verdict_label, fullRun.verdict.label, 'JSON verdict_label matches headline');
+eq(fullRun.kind_label, 'wallet', 'JSON kind label present');
+ok(!fullRun.verdict.against.some(f => /holding/i.test(f)),
+  'against has no holdings duplicate');
+eq(fullRun.verdict.conflicts.filter(c => /holding/i.test(c)).length, 1,
+  'holdings problem appears once across sections');
+
+// empty account kind row shows a value, verdict still INCOMPLETE when blocked
+const emptyFetch = async (url, init = {}) => {
+  const body = JSON.parse(init.body);
+  if (body.method === 'getAccountInfo')
+    return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1,
+      result: { context: { slot: 9 }, value: null } }) };
+  if (body.method === 'getTokenAccountsByOwner')
+    return { ok: false, status: 403, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1,
+    result: rpcResult(body.method, body.params) }) };
+};
+const se = await scout('3GPVoUGHLowKZRQ43wa4zGTzvNPpQVBt9mPRca5zsGGY',
+  { fetchImpl: emptyFetch, now, rpcSession: { blocked: new Set() } });
+eq(se.kind, 'empty', 'unfunded address kind empty');
+eq(se.evidence[0][1], 'empty account', 'kind row value not blank for empty');
+eq(verdict(se, await risk(WALLET, se, { fetchImpl: emptyFetch, now }), { now }).label,
+  'INCOMPLETE', 'empty plus blocked holdings verdict incomplete, not EMPTY');
+
+// token with unreported market fields: unknown everywhere, never $0
+const noMarketFetch = async (url, init = {}) => {
+  const json = (body, status = 200) => ({ ok: status === 200, status,
+    json: async () => body });
+  if (url.includes('dexscreener.com')) return json({ pairs: [
+    { chainId: 'solana', baseToken: { address: WIF, symbol: 'WIF', name: 'dogwifhat' },
+      priceUsd: null, marketCap: null, fdv: '', liquidity: { usd: null },
+      volume: {}, txns: {} } ] });
+  if (url.includes('rugcheck')) return json({}, 503);
+  const body = JSON.parse(init.body);
+  if (body.method === 'getAccountInfo') return json({ jsonrpc: '2.0', id: 1,
+    result: { context: { slot: 9 }, value: { lamports: 1000000,
+      owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', executable: false,
+      data: { parsed: { type: 'mint', info: { supply: '1000000', decimals: 6,
+        mintAuthority: null, freezeAuthority: null } } } } } });
+  return json({ jsonrpc: '2.0', id: 1, result: rpcResult(body.method, body.params) });
+};
+const st = await scout(WIF, { fetchImpl: noMarketFetch, now });
+eq(st.dex.liquidity.usd, null, 'unreported liquidity null in JSON');
+eq(st.dex.priceUsd, null, 'unreported price null in JSON');
+eq(st.dex.marketCap, null, 'unreported market cap null in JSON');
+eq(st.dex.volume.h24, null, 'unreported volume null in JSON');
+for (const row of ['price', 'market cap', 'liquidity', 'volume 24h', 'txns 24h'])
+  eq(st.evidence.find(e => e[0] === row)[1], 'unknown', row + ' unknown, not $0');
+ok(!JSON.stringify(st.evidence).includes('$0'), 'no $0 anywhere in evidence');
+const rt2 = await risk(WIF, st, { fetchImpl: noMarketFetch, now });
+ok(!rt2.flags.some(f => /liquidity/i.test(f)), 'no thin liquidity $0 flag');
+const vt = verdict(st, rt2, { now });
+eq(vt.conflicts.filter(c => /liquidity/i.test(c)).length, 1,
+  'liquidity unknown once across sections');
+ok(!vt.against.some(f => /liquidity/i.test(f)), 'liquidity not in flags too');
+
+// cross-section dedupe keeps risk flags, drops unavailable repeats, counts right
+eq(dedupeConflicts(['Holdings unknown a', 'Token holdings could not load. Holdings unknown',
+  'RugCheck unavailable x', 'RugCheck unavailable y']).length, 2,
+  'conflicts deduped by topic');
+eq(dedupeAgainstConflicts(['Holdings unknown: blocked', 'Mint authority still active'],
+  ['Token holdings could not be loaded. Holdings unknown, not zero.']).join(','),
+  'Mint authority still active', 'flags keep only risk flags');
+const vcount = verdict({ kind: 'token', dex: {}, evidence: [],
+  conflicts: ['Liquidity not reported. Liquidity unknown, not zero.'] },
+  { flags: ['Liquidity unknown', 'Mint authority still active'], conflicts: [] });
+eq(vcount.against.length, 1, 'verdict count after dedupe');
+eq(vcount.label, 'MIXED', 'label from deduped count');
+
+// 403 host not retried for token accounts in same session
+let rpcHits = 0;
+const always403 = async () => { rpcHits++;
+  return { ok: false, status: 403, json: async () => ({}) }; };
+const session = { blocked: new Set() };
+const rpcOpts = { fetchImpl: always403, useProxy: false, rpcSession: session,
+  rpcEndpoints: ['https://a.example', 'https://b.example'] };
+await assert.rejects(() => rpcCall('getTokenAccountsByOwner', [WALLET], rpcOpts)); n++;
+eq(rpcHits, 2, 'first token account read tries each host once');
+await assert.rejects(() => rpcCall('getTokenAccountsByOwner', [WALLET], rpcOpts)); n++;
+eq(rpcHits, 2, 'second token account read skips 403 hosts, no wasted wait');
+
+// holdings and activity reads overlap instead of stacking
+let concurrent = 0, maxConcurrent = 0;
+const slowFetch = async (url, init = {}) => {
+  const body = JSON.parse(init.body);
+  if (body.method !== 'getAccountInfo') {
+    concurrent++; maxConcurrent = Math.max(maxConcurrent, concurrent);
+    await new Promise(res => setTimeout(res, 60));
+    concurrent--;
+  }
+  if (url.includes('dexscreener.com'))
+    return { ok: true, status: 200, json: async () => ({ pairs: [] }) };
+  return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1,
+    result: rpcResult(body.method, body.params) }) };
+};
+const t0 = Date.now();
+await scout(WALLET, { fetchImpl: slowFetch, now, rpcSession: { blocked: new Set() } });
+ok(maxConcurrent >= 2, 'holdings and activity run in parallel');
+ok(Date.now() - t0 < 175, 'parallel reads beat sequential stacking');
+
 
 console.log('all ' + n + ' tests pass', validateNetwork(net));
