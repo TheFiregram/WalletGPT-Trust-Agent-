@@ -18,19 +18,23 @@ lines, source conflicts and unknowns. Never one fake safe score.
 
 ## How it fits the open agentic web
 Public agent-manifest.json and resolved network JSON describe the agent graph.
-A browser runtime validates and runs it with no server and no LLM key.
+A browser runtime validates and runs it with no LLM key. On Vercel, a
+same-origin serverless proxy (`api/rpc.js`, strict read-only allowlist,
+no key) lets wallet holdings load in full, because public RPC blocks
+browser-origin token-account reads. On static hosting the runtime falls
+back to direct public RPC and labels holdings INCOMPLETE, never zero.
 Peer agent sites can discover the network and call the read-only check_address
 action through the bridge. Optional BYOK panel, key stays in visitor browser.
 
 ## Built with
-HTML, CSS, JavaScript modules, public Solana RPC with fallback endpoints, DexScreener and RugCheck public APIs. 71 node tests, no dependencies.
-Static hosting, zero cost.
+HTML, CSS, JavaScript modules, public Solana RPC with fallback endpoints, DexScreener and RugCheck public APIs. 110 node tests, no dependencies.
+Static hosting or Vercel free tier, zero cost.
 
 ## Challenges
 Sources disagree. Liquidity and holder data differ by provider, so the
 verdict shows conflicts instead of hiding them behind a score.
 
 ## Links to fill
-Live site: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/a56bf7f218cd9d1f6d1461961a529d53651b4463/index.html
+Live site: https://rawcdn.githack.com/TheFiregram/WalletGPT-Trust-Agent-/main/index.html (static route, holdings INCOMPLETE; Vercel import gives full holdings and clean URL)
 GitHub repo: https://github.com/TheFiregram/WalletGPT-Trust-Agent-
 YouTube video under 2 minutes, own voice:

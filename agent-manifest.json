@@ -29,7 +29,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Calls only public Solana RPC, DexScreener and RugCheck read APIs from visitor browser. No keys."
+    "note": "Calls only public Solana RPC, DexScreener and RugCheck read APIs, from visitor browser or the same-origin /api/rpc proxy when the host provides one. No keys."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",

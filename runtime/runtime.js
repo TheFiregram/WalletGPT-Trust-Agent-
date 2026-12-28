@@ -4,8 +4,12 @@
 // DexScreener, RugCheck. Optional BYOK only narrates, never invents numbers.
 
 // Tested 28 Dec 2026 with a browser Origin: these answer basic reads
-// keyless. getTokenAccountsByOwner is blocked keyless on every public
-// endpoint tested, so holdings degrade to INCOMPLETE, never zero.
+// keyless. getTokenAccountsByOwner is blocked keyless from a browser on
+// every public endpoint tested, so on static hosting holdings degrade to
+// INCOMPLETE, never zero. On a host with the same-origin /api/rpc proxy
+// (api/rpc.js, Vercel), rpcCall tries the proxy first: server-side, the
+// same keyless endpoints answer token account reads.
+export const RPC_PROXY_PATH = '/api/rpc';
 export const RPC_ENDPOINTS = [
   'https://solana-rpc.publicnode.com',
   'https://public-solana-mainnet.rpcnode.dev',
@@ -107,18 +111,72 @@ async function fetchJSON(url, opts = {}, init = {}) {
     return await r.json();
   } finally { clearTimeout(id); }
 }
+// Proxy availability is probed once per session: a 404 or 405 means a
+// static host with no /api/rpc, so later calls go straight to public RPC
+// and holdings keep the honest INCOMPLETE label there.
+const proxySession = { available: null };
+export function resetProxySession() { proxySession.available = null; }
+
+function proxyUrlFor(opts) {
+  if (opts.useProxy === false) return null;
+  if (opts.rpcProxyUrl) return opts.rpcProxyUrl;
+  // Default only in a real browser page. Node tests and peer runtimes opt
+  // in explicitly with rpcProxyUrl, so nothing changes for them.
+  if (typeof window !== 'undefined' && window.location &&
+      /^https?:$/.test(window.location.protocol))
+    return new URL(RPC_PROXY_PATH, window.location.origin).href;
+  return null;
+}
+
+async function postRpc(url, method, params, opts) {
+  const fetchImpl = opts.fetchImpl || fetch;
+  const c = new AbortController();
+  const id = setTimeout(() => c.abort(), opts.timeoutMs || 10000);
+  try {
+    const r = await fetchImpl(url, {
+      method: 'POST',
+      signal: c.signal,
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    });
+    let d = null;
+    try { d = await r.json(); } catch (e) { /* non-JSON error page */ }
+    const host = (r.headers && typeof r.headers.get === 'function' &&
+      r.headers.get('x-rpc-host')) ||
+      (() => { try { return new URL(url).host; } catch (e) { return 'proxy'; } })();
+    return { status: r.status, ok: r.ok, data: d, host };
+  } finally { clearTimeout(id); }
+}
+
 export async function rpcCall(method, params, opts = {}) {
-  const endpoints = opts.rpcEndpoints || RPC_ENDPOINTS;
   const errors = [];
+  const state = opts.proxyState || proxySession;
+  const proxyUrl = proxyUrlFor(opts);
+  if (proxyUrl && state.available !== false) {
+    try {
+      const r = await postRpc(proxyUrl, method, params, opts);
+      if (r.ok && r.data && !r.data.error) {
+        state.available = true;
+        return { result: r.data.result, host: r.host, via: 'proxy' };
+      }
+      // Static host (404/405) or broken proxy: stop probing this session
+      // and fall back to direct public RPC below.
+      state.available = false;
+      errors.push('proxy HTTP ' + r.status);
+    } catch (e) {
+      state.available = false;
+      errors.push('proxy ' + e.message);
+    }
+  }
+  const endpoints = opts.rpcEndpoints || RPC_ENDPOINTS;
   for (const url of endpoints) {
     try {
-      const d = await fetchJSON(url, opts, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
-      });
-      if (d.error) throw new Error(new URL(url).host + ' RPC ' + (d.error.message || d.error.code));
-      return { result: d.result, host: new URL(url).host };
+      const r = await postRpc(url, method, params, opts);
+      if (!r.ok) throw new Error(r.host + ' HTTP ' + r.status);
+      if (!r.data) throw new Error(r.host + ' returned non-JSON');
+      if (r.data.error)
+        throw new Error(r.host + ' RPC ' + (r.data.error.message || r.data.error.code));
+      return { result: r.data.result, host: r.host, via: 'direct' };
     } catch (e) { errors.push(e.message); }
   }
   if (typeof console !== 'undefined') console.warn('RPC ' + method + ' failed:', errors.join('; '));

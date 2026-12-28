@@ -8,11 +8,13 @@ Scout classifies the address on chain. Wallets get exact SOL balance
 coverage, top holdings and recent activity. Tokens get supply, decimals
 and market evidence. Risk checks authorities, concentration and footprint.
 Verdict explains with evidence lines and source conflicts.
-Never one fake safe score. Missing data stays unknown, never zero. Keyless public RPC currently
-blocks token-account reads, so wallet verdicts read INCOMPLETE with
-balance and activity shown, instead of a fake EMPTY or ACTIVE.
+Never one fake safe score. Missing data stays unknown, never zero. Keyless public RPC blocks
+browser-origin token-account reads, so on static hosting wallet verdicts
+read INCOMPLETE with balance and activity shown, instead of a fake EMPTY
+or ACTIVE. Deployed with the same-origin proxy in `api/rpc.js` (Vercel),
+the same keyless endpoints answer server-side and holdings load in full.
 
-Zero cost: static hosting, public keyless APIs, no server, no LLM key required.
+Zero cost: static hosting or Vercel free tier, public keyless APIs, no LLM key required.
 No private WalletGPT code or keys. New build for this challenge.
 
 ## Architecture
@@ -23,6 +25,7 @@ styles.css          black, one cyan accent #00DFF7, mono labels
 site.js             UI wiring, renders evidence cards
 site-actions.js     read-only check_address action for peer agents
 runtime/runtime.js  browser runtime: validate network, run front to scout to risk to verdict
+api/rpc.js          optional Vercel serverless proxy, read-only RPC allowlist, no key
 agent-manifest.json public manifest: network, front agent, peer policy, actions
 walletgpt_trust.network.json  resolved Neuro SAN style network definition, data only
 walletgpt_trust.hocon         same definition, JSON is valid HOCON serialization
@@ -43,7 +46,14 @@ Agents:
 Other agent sites discover this network through `agent-manifest.json`,
 load `walletgpt_trust.network.json`, and call the read-only
 `check_address` action through the bridge. Peer policy is closed:
-only public Solana RPC, DexScreener and RugCheck read APIs are contacted, from the visitor browser.
+only public Solana RPC, DexScreener and RugCheck read APIs are contacted,
+from the visitor browser, or through the same-origin `/api/rpc` proxy
+when the host provides one. The runtime probes the proxy once per
+session, falls back to direct public RPC on static hosts (404), and
+keeps the INCOMPLETE honesty there. The proxy allowlists only the three
+read methods the runtime calls (getAccountInfo, getTokenAccountsByOwner,
+getSignaturesForAddress), rejects everything else, validates param
+shapes, and serves same-origin callers only.
 
 Optional BYOK: visitor may save a key in their own browser for narration.
 Evidence agents are deterministic and work with no key, so the host pays nothing.
@@ -53,7 +63,7 @@ Evidence agents are deterministic and work with no key, so the host pays nothing
 ```bash
 python3 -m http.server 8083
 # open http://127.0.0.1:8083/
-node tests/test_runtime.mjs
+node tests/test_runtime.mjs && node tests/test_proxy.mjs
 curl http://127.0.0.1:8083/agent-manifest.json
 curl http://127.0.0.1:8083/walletgpt_trust.network.json
 ```
@@ -62,14 +72,29 @@ Deep link: `/?address=<solana-address>` runs a check on load.
 
 ## Deploy free
 
-Live now, zero cost, no account: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/a56bf7f218cd9d1f6d1461961a529d53651b4463/index.html
-Served from this public repo by the Statically CDN, no interstitial.
-Manifest returns `Access-Control-Allow-Origin: *`, verified live 28 Dec 2026.
-GitHack also mirrors the repo but shows a confirmation page to first-time
-visitors, so it is only a fallback.
-Preferred final home is GitHub Pages: repo Settings, Pages, deploy from
-branch `main`, root. That gives thefiregram.github.io/WalletGPT-Trust-Agent-/
-with the same files. `_headers` covers Netlify and Cloudflare if moved.
+Live now, zero cost, no account: https://rawcdn.githack.com/TheFiregram/WalletGPT-Trust-Agent-/main/index.html
+Served from this public repo by the GitHack CDN. Verified 28 Dec 2026:
+200, `text/html`, manifest `application/json`, both with
+`Access-Control-Allow-Origin: *`. Caveat: the raw.githack.com dev host
+can show a confirmation interstitial to first-time visitors, and the CDN
+caches, so pin a commit in the URL for submission and expect the
+holdings read to stay INCOMPLETE on this static route.
+Correction: a Statically CDN link was briefly listed here. A real
+browser recheck on 28 Dec 2026 showed it renders as raw HTML text, not
+a page, so it was removed. Do not use it.
+
+Preferred final home, one click by the repo owner: GitHub Pages, repo
+Settings, Pages, deploy from branch `main`, root. That gives
+thefiregram.github.io/WalletGPT-Trust-Agent-/ with the same files.
+The connected GitHub app cannot enable Pages itself: its tool catalog
+has no Pages or generic REST tool, and the Pages API returns 404 until
+enabled. `_headers` covers Netlify and Cloudflare if moved.
+
+Full holdings route, needs owner approval: import this repo into
+Vercel (free tier), framework preset Other, root directory `./`, no
+build command, no environment variables. Vercel serves the static site
+plus `api/rpc.js` at `/api/rpc` automatically, the runtime uses the
+proxy first, and wallet holdings load in full with a clean URL.
 
 ## Spec conformance
 
@@ -96,7 +121,7 @@ up to 120 mints per check, the rest are labelled unpriced, not zero.
 ## Submission checklist
 
 - [x] Create public GitHub repo, push this folder: https://github.com/TheFiregram/WalletGPT-Trust-Agent-
-- [x] Deploy static site free, verify manifest CORS from another origin (Statically live, Pages one click pending)
+- [x] Deploy static site free, verify manifest CORS from another origin (GitHack CDN live, Pages one click pending, Vercel proxy ready for owner approval)
 - [ ] Register on Devpost, draft submission from `SUBMISSION.md`
 - [ ] Screenshots of home and a completed check
 - [ ] Under 2 minute YouTube video, own voice, browser footage, no AI narration
