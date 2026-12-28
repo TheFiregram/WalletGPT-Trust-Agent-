@@ -8,7 +8,9 @@ Scout classifies the address on chain. Wallets get exact SOL balance
 coverage, top holdings and recent activity. Tokens get supply, decimals
 and market evidence. Risk checks authorities, concentration and footprint.
 Verdict explains with evidence lines and source conflicts.
-Never one fake safe score. Missing data stays unknown, never zero.
+Never one fake safe score. Missing data stays unknown, never zero. Keyless public RPC currently
+blocks token-account reads, so wallet verdicts read INCOMPLETE with
+balance and activity shown, instead of a fake EMPTY or ACTIVE.
 
 Zero cost: static hosting, public keyless APIs, no server, no LLM key required.
 No private WalletGPT code or keys. New build for this challenge.
@@ -36,7 +38,7 @@ Agents:
 1. `trust_front` front agent, extracts address, delegates.
 2. `scout` public Solana RPC (keyless, fallback endpoints): kind, balance, holdings, activity. DexScreener: price, market cap, liquidity, volume, txns, pair age, holding prices.
 3. `risk` mint and freeze authority from chain, cross-checked with RugCheck: top 10 holders, LP locked, risk flags, creator. Wallets: executable, dormancy, failed share, concentration gated on pricing coverage.
-4. `verdict` tokens CLEANER, MIXED, RISKY or UNKNOWN. Wallets ACTIVE, DORMANT, EMPTY or FOOTPRINT. Evidence for, flags against, conflicts, unknowns.
+4. `verdict` tokens CLEANER, MIXED, RISKY or UNKNOWN. Wallets ACTIVE, DORMANT, EMPTY, FOOTPRINT or INCOMPLETE when public RPC blocks the holdings read. Evidence for, flags against, conflicts, unknowns.
 
 Other agent sites discover this network through `agent-manifest.json`,
 load `walletgpt_trust.network.json`, and call the read-only
@@ -60,9 +62,11 @@ Deep link: `/?address=<solana-address>` runs a check on load.
 
 ## Deploy free
 
-Live now, zero cost, no account: https://raw.githack.com/TheFiregram/WalletGPT-Trust-Agent-/main/index.html
-Served from this public repo by the GitHack CDN. Manifest and network
-return `Access-Control-Allow-Origin: *`, verified live 28 Dec 2026.
+Live now, zero cost, no account: https://cdn.statically.io/gh/TheFiregram/WalletGPT-Trust-Agent-/main/index.html
+Served from this public repo by the Statically CDN, no interstitial.
+Manifest returns `Access-Control-Allow-Origin: *`, verified live 28 Dec 2026.
+GitHack also mirrors the repo but shows a confirmation page to first-time
+visitors, so it is only a fallback.
 Preferred final home is GitHub Pages: repo Settings, Pages, deploy from
 branch `main`, root. That gives thefiregram.github.io/WalletGPT-Trust-Agent-/
 with the same files. `_headers` covers Netlify and Cloudflare if moved.
@@ -92,7 +96,7 @@ up to 120 mints per check, the rest are labelled unpriced, not zero.
 ## Submission checklist
 
 - [x] Create public GitHub repo, push this folder: https://github.com/TheFiregram/WalletGPT-Trust-Agent-
-- [x] Deploy static site free, verify manifest CORS from another origin (GitHack live, Pages one click pending)
+- [x] Deploy static site free, verify manifest CORS from another origin (Statically live, Pages one click pending)
 - [ ] Register on Devpost, draft submission from `SUBMISSION.md`
 - [ ] Screenshots of home and a completed check
 - [ ] Under 2 minute YouTube video, own voice, browser footage, no AI narration

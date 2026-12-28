@@ -1,5 +1,5 @@
 import { validateNetwork, verdict, scout, risk, extractAddress, isValidSolanaAddress,
-  lamportsToSol, formatRawAmount, summarizeHoldings } from '../runtime/runtime.js';
+  lamportsToSol, formatRawAmount, summarizeHoldings, short, compactAmount, dedupe } from '../runtime/runtime.js';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
@@ -136,5 +136,58 @@ const tokenScout = { kind: 'token', dex: null, evidence: [], conflicts: [],
 const rt = await risk(WIF, tokenScout, { fetchImpl: downFetch });
 ok(rt.flags.includes('Mint authority still active'), 'chain mint authority flags without RugCheck');
 ok(rt.conflicts.some(c => c.includes('RugCheck unavailable')), 'rugcheck down labelled');
+
+// browser-check regressions: incomplete holdings, dedupe, truncation, supply, liquidity
+eq(short('none, unfunded account'), 'none, unfunded account', 'short never mangles plain words');
+eq(short(WALLET), '9WzD...AWWM', 'short truncates addresses only');
+eq(compactAmount('998836088306527', 6), '998.84M', 'supply compact, no broken ellipsis');
+eq(compactAmount('1500000', 6), '1.5', 'small supply stays exact');
+eq(dedupe(['a', 'a', 'b', '']).join(','), 'a,b', 'conflicts deduped');
+
+const incompleteScout = (lamports, sample) => ({ kind: 'wallet', evidence: [],
+  conflicts: ['Token holdings could not be loaded from public RPC. Holdings unknown, not zero.',
+    'Token holdings could not be loaded from public RPC. Holdings unknown, not zero.'],
+  chain: { kind: 'wallet', lamports, holdings_complete: false,
+    holdings: { complete: false, token_accounts: 0, nonzero_mints: 0, priced_mints: 0 },
+    activity: { sample, failed: 0, latest_at: sample ? new Date(now - 864e5).toISOString() : null } } });
+eq(verdict(incompleteScout('0', 0), { flags: [], conflicts: [] }, { now }).label,
+  'INCOMPLETE', 'zero SOL plus blocked holdings is not EMPTY');
+eq(verdict(incompleteScout('9000003444332308', 5), { flags: [], conflicts: [] }, { now }).label,
+  'INCOMPLETE', 'active wallet plus blocked holdings is not ACTIVE');
+eq(verdict(incompleteScout('0', 0), { flags: [], conflicts: [] }, { now }).conflicts.length,
+  1, 'duplicate conflict line shown once');
+
+// scout end to end: balance reads, token accounts blocked with 403
+const blockedFetch = async (url, init = {}) => {
+  const body = JSON.parse(init.body);
+  if (body.method === 'getTokenAccountsByOwner')
+    return { ok: false, status: 403, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: 1,
+    result: rpcResult(body.method, body.params) }) };
+};
+const sb = await scout(WALLET, { fetchImpl: blockedFetch, now });
+eq(sb.chain.holdings_complete, false, 'blocked token accounts mark holdings incomplete');
+eq(sb.chain.sol, '2.5', 'balance still exact when holdings blocked');
+ok(sb.evidence.some(e => e[0] === 'token holdings' && e[1].startsWith('unknown')),
+  'holdings evidence says unknown, not zero');
+ok(!sb.evidence.some(e => e[1].includes('0 total')), 'no fake zero token accounts row');
+eq(sb.conflicts.filter(c => c.includes('Holdings unknown')).length, 1, 'holdings conflict once, plain');
+ok(!sb.conflicts.join(' ').includes('HTTP'), 'no HTTP codes in user conflicts');
+const rb = await risk(WALLET, sb, { fetchImpl: blockedFetch, now });
+ok(rb.flags.some(f => f.startsWith('Holdings unknown')), 'risk flags holdings unknown');
+ok(!rb.flags.some(f => f.startsWith('Empty account')), 'no empty flag when holdings unknown');
+eq(verdict(sb, rb, { now }).label, 'INCOMPLETE', 'blocked holdings verdict incomplete end to end');
+
+// liquidity wording: major token depth is not thin, small pool is
+const majorScout = { kind: 'token', evidence: [], conflicts: [],
+  dex: { liquidity: { usd: 3207504.54 }, marketCap: 108000000 },
+  chain: { kind: 'token', mint: { mint_authority: null, freeze_authority: null } } };
+const rm = await risk(WIF, majorScout, { fetchImpl: downFetch });
+ok(!rm.flags.some(f => f.startsWith('Thin liquidity')), 'millions in liquidity is not thin');
+ok(rm.evidence.some(e => e[0] === 'liquidity share' && e[1] === '3.0% of market cap'),
+  'liquidity share shown with numbers');
+const thinScout = { ...majorScout, dex: { liquidity: { usd: 8000 }, marketCap: 2000000 } };
+const rthin = await risk(WIF, thinScout, { fetchImpl: downFetch });
+ok(rthin.flags.some(f => f.startsWith('Thin liquidity: $8,000, 0.4%')), 'small pool flagged with numbers');
 
 console.log('all ' + n + ' tests pass', validateNetwork(net));

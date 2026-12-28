@@ -3,10 +3,12 @@
 // Evidence is deterministic from public keyless sources: Solana RPC,
 // DexScreener, RugCheck. Optional BYOK only narrates, never invents numbers.
 
+// Tested 28 Dec 2026 with a browser Origin: these answer basic reads
+// keyless. getTokenAccountsByOwner is blocked keyless on every public
+// endpoint tested, so holdings degrade to INCOMPLETE, never zero.
 export const RPC_ENDPOINTS = [
   'https://solana-rpc.publicnode.com',
-  'https://solana.blockpi.network/v1/rpc/public',
-  'https://solana.api.onfinality.io/public',
+  'https://public-solana-mainnet.rpcnode.dev',
   'https://api.mainnet-beta.solana.com'
 ];
 const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
@@ -59,8 +61,25 @@ export function formatRawAmount(rawAmount, decimals) {
 export const lamportsToSol = lamports => formatRawAmount(lamports, 9);
 const fmt$ = n => n == null || isNaN(n) ? 'unknown'
   : '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: n < 1 ? 6 : 2 });
-const short = a => a && a.length > 12 ? a.slice(0, 4) + '...' + a.slice(-4) : a;
-const isoDay = ms => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+export const short = a => {
+  if (!a || typeof a !== 'string') return a;
+  if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(a)) return a;
+  return a.length > 12 ? a.slice(0, 4) + '...' + a.slice(-4) : a;
+};
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtDate = ms => {
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear() + ', ' + hh + ':' + mm + ' UTC';
+};
+export function compactAmount(rawAmount, decimals) {
+  const full = formatRawAmount(rawAmount, decimals);
+  const value = Number(BigInt(rawAmount)) / 10 ** decimals;
+  if (!isFinite(value) || Math.abs(value) < 100000) return full;
+  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(value);
+}
+export const dedupe = list => [...new Set((list || []).filter(Boolean))];
 
 // --- network validation ---
 export function validateNetwork(net) {
@@ -102,7 +121,8 @@ export async function rpcCall(method, params, opts = {}) {
       return { result: d.result, host: new URL(url).host };
     } catch (e) { errors.push(e.message); }
   }
-  throw new Error('Solana RPC unavailable (' + errors.join('; ') + ')');
+  if (typeof console !== 'undefined') console.warn('RPC ' + method + ' failed:', errors.join('; '));
+  throw new Error('Solana RPC unavailable');
 }
 
 // --- holdings: dedupe token accounts, aggregate per mint, exact amounts ---
@@ -201,25 +221,33 @@ export async function scout(address, opts = {}) {
       chain.token_account = { mint: info.mint, owner: info.owner,
         amount_ui: formatRawAmount(info.tokenAmount.amount, info.tokenAmount.decimals) };
     }
-  } catch (e) { conflicts.push(e.message + '. Balance and holdings unknown.'); }
+  } catch (e) { conflicts.push('Solana RPC unavailable. Balance and holdings unknown.'); }
 
   // wallet footprint: token accounts both programs, recent activity sample
   if (rpcOk && ['wallet', 'empty', 'account'].includes(chain.kind)) {
     const accounts = [];
+    let programsOk = 0;
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
       try {
         const { result } = await rpcCall('getTokenAccountsByOwner',
           [address, { programId }, { encoding: 'jsonParsed' }], opts);
+        programsOk++;
         for (const item of (result?.value || [])) {
           const info = item.account?.data?.parsed?.info;
           if (info) accounts.push({ pubkey: item.pubkey, mint: info.mint,
             amount: info.tokenAmount.amount, decimals: info.tokenAmount.decimals });
         }
-      } catch (e) { conflicts.push('Token accounts incomplete: ' + e.message); }
+      } catch (e) { /* plain conflict added once below */ }
     }
+    chain.holdings_complete = programsOk === 2;
+    if (!chain.holdings_complete)
+      conflicts.push('Token holdings could not be loaded from public RPC. Holdings unknown, not zero.');
     const summary = summarizeHoldings(accounts);
-    try { await priceHoldings(summary.holdings, opts); }
-    catch (e) { conflicts.push('DexScreener pricing unavailable: ' + e.message + '. Holding values unknown.'); }
+    summary.complete = chain.holdings_complete;
+    if (summary.holdings.length) {
+      try { await priceHoldings(summary.holdings, opts); }
+      catch (e) { conflicts.push('DexScreener pricing unavailable. Holding values unknown.'); }
+    }
     const priced = summary.holdings.filter(h => h.value_usd != null);
     summary.priced_mints = priced.length;
     summary.known_value_usd = priced.length ? priced.reduce((s, h) => s + h.value_usd, 0) : null;
@@ -238,7 +266,7 @@ export async function scout(address, opts = {}) {
         oldest_sample_at: sigs.length && sigs[sigs.length - 1].blockTime
           ? new Date(sigs[sigs.length - 1].blockTime * 1000).toISOString() : null
       };
-    } catch (e) { conflicts.push('Recent activity unavailable: ' + e.message); }
+    } catch (e) { conflicts.push('Recent activity unavailable from public RPC.'); }
   }
 
   // market evidence for tokens, or when RPC could not classify
@@ -260,14 +288,14 @@ export async function scout(address, opts = {}) {
       } else if (chain.kind === 'token') {
         ev.push(['market', 'no Solana pool found on DexScreener', 'DexScreener']);
       }
-    } catch (e) { conflicts.push('DexScreener unavailable: ' + e.message); }
+    } catch (e) { conflicts.push('DexScreener unavailable. Market data unknown.'); }
   }
 
   // chain evidence rows
   if (rpcOk) {
     ev.push(['kind', chain.kind, 'Solana RPC']);
     if (chain.kind === 'token' && chain.mint) {
-      ev.push(['supply', chain.mint.supply_ui, 'Solana RPC']);
+      ev.push(['supply', compactAmount(chain.mint.supply_raw, chain.mint.decimals), 'Solana RPC']);
       ev.push(['decimals', String(chain.mint.decimals), 'Solana RPC']);
     } else {
       ev.push(['SOL balance', chain.sol + ' SOL', 'Solana RPC']);
@@ -275,22 +303,26 @@ export async function scout(address, opts = {}) {
     }
     if (chain.holdings) {
       const h = chain.holdings;
-      ev.push(['token accounts', h.token_accounts + ' total, ' + h.nonzero_mints + ' nonzero mints', 'Solana RPC']);
-      ev.push(['holdings value', h.known_value_usd == null
-        ? 'unknown, 0 of ' + h.nonzero_mints + ' mints priced'
-        : 'approx ' + fmt$(h.known_value_usd) + ', ' + h.priced_mints + ' of ' + h.nonzero_mints + ' mints priced', 'DexScreener']);
-      for (const t of h.top) {
-        ev.push(['holding ' + (t.symbol || short(t.mint)),
-          t.amount_ui + (t.value_usd == null ? ' · price unknown' : ' · approx ' + fmt$(t.value_usd)),
-          t.value_usd == null ? 'Solana RPC' : 'RPC + DexScreener']);
+      if (!h.complete && h.token_accounts === 0) {
+        ev.push(['token holdings', 'unknown, public RPC blocked this read', 'Solana RPC']);
+      } else {
+        ev.push(['token accounts', (h.complete ? '' : 'partial, ') + h.token_accounts + ' total, ' + h.nonzero_mints + ' nonzero mints', 'Solana RPC']);
+        ev.push(['holdings value', h.known_value_usd == null
+          ? 'unknown, 0 of ' + h.nonzero_mints + ' mints priced'
+          : 'approx ' + fmt$(h.known_value_usd) + ', ' + h.priced_mints + ' of ' + h.nonzero_mints + ' mints priced', 'DexScreener']);
+        for (const t of h.top) {
+          ev.push(['holding ' + (t.symbol || short(t.mint)),
+            t.amount_ui + (t.value_usd == null ? ' · price unknown' : ' · approx ' + fmt$(t.value_usd)),
+            t.value_usd == null ? 'Solana RPC' : 'RPC + DexScreener']);
+        }
       }
     }
     if (chain.activity) {
       const a = chain.activity;
-      ev.push(['latest activity', a.latest_at ? isoDay(Date.parse(a.latest_at)) : 'none found', 'Solana RPC']);
+      ev.push(['latest activity', a.latest_at ? fmtDate(Date.parse(a.latest_at)) : 'none found', 'Solana RPC']);
       if (a.sample) ev.push(['recent sample', a.sample + ' txns, ' + a.failed + ' failed', 'Solana RPC']);
     }
-    if (chain.slot != null) ev.push(['slot', group(String(chain.slot)), chain.rpc_host || 'Solana RPC']);
+    if (chain.slot != null) ev.push(['slot', group(String(chain.slot)), 'Solana RPC']);
   }
   return { agent: 'scout', kind: chain.kind, evidence: ev, conflicts, dex, chain };
 }
@@ -321,7 +353,7 @@ export async function risk(address, scoutResult, opts = {}) {
         }
         if (rc.lpLockedPct != null) ev.push(['LP locked', Number(rc.lpLockedPct).toFixed(1) + '%', 'RugCheck']);
       }
-    } catch (e) { conflicts.push('RugCheck unavailable: ' + e.message); }
+    } catch (e) { conflicts.push('RugCheck unavailable. Holder and LP data unknown.'); }
     try {
       const full = await fetchJSON('https://api.rugcheck.xyz/v1/tokens/' + address + '/report', opts);
       const t = full?.token || {};
@@ -337,7 +369,7 @@ export async function risk(address, scoutResult, opts = {}) {
       if (holders.length) {
         const top10 = holders.slice(0, 10).reduce((sum, h) => sum + (h.pct || 0), 0);
         ev.push(['top 10 holders', top10.toFixed(1) + '%', 'RugCheck']);
-        if (top10 > 40) flags.push('Top 10 holders above 40%');
+        if (top10 > 40) flags.push('Top 10 holders hold ' + top10.toFixed(1) + '% of supply');
       }
       if (full?.creator) ev.push(['creator', short(full.creator), 'RugCheck']);
       if (s.dex && full?.totalMarketLiquidity != null && s.dex.liquidity?.usd) {
@@ -347,23 +379,35 @@ export async function risk(address, scoutResult, opts = {}) {
       }
     } catch (e) {
       if (!conflicts.some(c => c.startsWith('RugCheck')))
-        conflicts.push('RugCheck full report unavailable: ' + e.message);
+        conflicts.push('RugCheck unavailable. Holder and LP data unknown.');
     }
     if (chain.mint && rcMint !== undefined &&
         (chain.mint.mint_authority || null) !== (rcMint || null))
       conflicts.push('Mint authority differs: Solana RPC vs RugCheck. Chain value shown.');
-    if (s.dex?.liquidity?.usd != null && s.dex.liquidity.usd < 5000)
-      flags.push('Liquidity under $5k, exit impact high');
+    const liq = s.dex?.liquidity?.usd;
+    const mcap = s.dex?.marketCap ?? s.dex?.fdv;
+    if (liq != null && mcap) {
+      const sharePct = liq / mcap * 100;
+      ev.push(['liquidity share', sharePct.toFixed(1) + '% of market cap', 'DexScreener']);
+      // Only call it thin when exit depth is small in absolute terms too.
+      // A major token with millions in liquidity is not thin at 3 percent.
+      if (liq < 25000 && sharePct < 2)
+        flags.push('Thin liquidity: ' + fmt$(liq) + ', ' + sharePct.toFixed(1) + '% of market cap. Exit impact high.');
+    } else if (liq != null && liq < 5000) {
+      flags.push('Thin liquidity: ' + fmt$(liq) + '. Exit impact high.');
+    }
   } else {
     // wallet / program / account footprint risk, honest and narrow
-    ev.push(['owner program', short(chain.owner || 'none, unfunded account'), 'Solana RPC']);
+    ev.push(['owner program', chain.owner ? short(chain.owner) : 'none', 'Solana RPC']);
     ev.push(['executable', chain.executable ? 'yes, this is a program' : 'no', 'Solana RPC']);
     if (chain.executable) flags.push('Executable program account, not a normal wallet');
     const lamports = BigInt(chain.lamports || '0');
     const h = chain.holdings;
     if (lamports < 1000000n && h && h.nonzero_mints > 0)
       flags.push('Under 0.001 SOL while holding tokens, may not cover fees');
-    if (lamports === 0n && (!h || h.nonzero_mints === 0))
+    if (chain.holdings_complete === false)
+      flags.push('Holdings unknown: public RPC blocked the token account read');
+    else if (lamports === 0n && h && h.nonzero_mints === 0)
       flags.push('Empty account: no SOL, no token holdings found');
     const a = chain.activity;
     if (a) {
@@ -382,7 +426,7 @@ export async function risk(address, scoutResult, opts = {}) {
       ev.push(['top holding share', Math.round(share * 100) + '% of priced holdings', 'DexScreener']);
       if (share > 0.7) flags.push('One holding is over 70% of priced holdings value');
     }
-    if (h && h.nonzero_mints > h.priced_mints)
+    if (h && h.complete && h.nonzero_mints > h.priced_mints)
       conflicts.push((h.nonzero_mints - h.priced_mints) + ' holding mint(s) have no DexScreener price. Value unknown, not zero.');
   }
   return { agent: 'risk', evidence: ev, conflicts, flags };
@@ -391,8 +435,8 @@ export async function risk(address, scoutResult, opts = {}) {
 export function verdict(s, r, opts = {}) {
   const now = opts.now || Date.now();
   const kind = s.kind || s.chain?.kind || 'unknown';
-  const against = r.flags || [];
-  const conflicts = [...(s.conflicts || []), ...(r.conflicts || [])];
+  const against = dedupe(r.flags || []);
+  const conflicts = dedupe([...(s.conflicts || []), ...(r.conflicts || [])]);
   const unknowns = [];
   let label = 'UNKNOWN';
   let note = 'Evidence verdict, not a safe score. Check conflicts and unknowns before any decision.';
@@ -404,16 +448,21 @@ export function verdict(s, r, opts = {}) {
   } else if (kind === 'wallet' || kind === 'empty' || kind === 'account') {
     const chain = s.chain || {};
     const a = chain.activity;
-    const empty = BigInt(chain.lamports || '0') === 0n &&
-      (!chain.holdings || chain.holdings.nonzero_mints === 0);
+    const incomplete = chain.holdings_complete === false ||
+      (chain.holdings && chain.holdings.complete === false);
+    const empty = !incomplete && BigInt(chain.lamports || '0') === 0n &&
+      chain.holdings && chain.holdings.nonzero_mints === 0;
     const ageDays = a?.latest_at ? Math.floor((now - Date.parse(a.latest_at)) / 864e5) : null;
-    if (empty && (!a || !a.sample)) label = 'EMPTY';
+    if (incomplete) label = 'INCOMPLETE';
+    else if (empty && (!a || !a.sample)) label = 'EMPTY';
     else if (ageDays != null && ageDays > 180) label = 'DORMANT';
     else if (a && a.sample) label = 'ACTIVE';
     else if (chain.lamports != null) label = 'FOOTPRINT';
-    note = 'Wallet footprint only. Identity and reputation stay unknown. Not a trust score.';
+    note = incomplete
+      ? 'Balance and activity shown. Token holdings unknown, public RPC blocked that read. Not empty, not active.'
+      : 'Wallet footprint only. Identity and reputation stay unknown. Not a trust score.';
     unknowns.push('Who controls this wallet is unknown from chain data alone.');
-    if (chain.holdings && chain.holdings.nonzero_mints > chain.holdings.priced_mints)
+    if (!incomplete && chain.holdings && chain.holdings.nonzero_mints > chain.holdings.priced_mints)
       unknowns.push('Unpriced holdings are excluded from the value total, not valued at zero.');
   } else if (kind === 'program') {
     label = 'PROGRAM';
@@ -425,23 +474,21 @@ export function verdict(s, r, opts = {}) {
   } else {
     unknowns.push('Address kind unknown: sources unavailable or unclassified.');
   }
-  if (conflicts.some(c => c.includes('unavailable')))
-    unknowns.push('Any source listed unavailable above.');
   return { agent: 'verdict', kind, label, note,
     for: (s.evidence || []).filter(e =>
       ['liquidity', 'volume 24h', 'LP locked', 'SOL balance', 'holdings value', 'latest activity'].includes(e[0])),
-    against, conflicts, unknowns };
+    against, conflicts, unknowns: dedupe(unknowns) };
 }
 
 export async function runTrustNetwork(request, onStep = () => {}, opts = {}) {
   const address = extractAddress(request);
   const started = Date.now();
-  onStep('trust_front', 'address ' + address);
-  onStep('scout', 'chain, market, holdings evidence');
+  onStep('trust_front', 'Checking address...');
+  onStep('scout', 'Reading chain, market and holdings...');
   const s = await scout(address, opts);
-  onStep('risk', 'authorities, concentration, footprint');
+  onStep('risk', 'Checking risk flags...');
   const r = await risk(address, s, opts);
-  onStep('verdict', 'evidence synthesis');
+  onStep('verdict', 'Building verdict...');
   const v = verdict(s, r, opts);
   return { address, kind: s.kind, front_agent: 'trust_front', scout: s, risk: r, verdict: v,
     elapsed_ms: Date.now() - started, checked_at: new Date().toISOString() };
